@@ -17,6 +17,11 @@ import { examineEvidence, exportEvidence } from '../lib/journal/evidence.js';
 import { listRequests, policyIdentity, quotaStatus, readEventPage, requestStatus } from '../lib/journal/inspect.js';
 import { attestSyntheticChannel } from '../lib/relay/observe.js';
 import { claimPacket, installRelay, openRelay, recordRelayResult } from '../lib/relay/hub.js';
+import { installReceiver, listReceiverRecords, openReceiver, recordReceiverDelivery } from '../lib/receiver/registry.js';
+import { closeTakeover, takeoverStatus } from '../lib/takeover/close.js';
+import { explainSignatures } from '../lib/takeover/explain.js';
+import { grantTakeover, listTakeoverGrants } from '../lib/takeover/grant.js';
+import { packSupplement, submitSupplement } from '../lib/takeover/submit.js';
 import { check, readJson } from '../lib/format.js';
 import { generateIdentity } from '../lib/signature.js';
 
@@ -61,7 +66,44 @@ const commands = {
   'relay-init': [openRelay, ['input'], [], (a, db) => installRelay(db, a.input)],
   'relay-attest': [openRelay, ['input','key'], ['now'], (a, db) => attestSyntheticChannel(db, a.input, a.key, a.now)],
   'relay-claim': [openRelay, ['input','channel'], ['now'], (a, db) => claimPacket(db, a.input, a.channel, a.now)],
-  'relay-record': [openRelay, ['id','input','key'], ['now'], (a, db) => recordRelayResult(db, a.id, a.input, a.key, a.now)]
+  'relay-record': [openRelay, ['id','input','key'], ['now'], (a, db) => recordRelayResult(db, a.id, a.input, a.key, a.now)],
+  'receiver-init': [openReceiver, ['input'], [], (a, db) => installReceiver(db, a.input)],
+  'receiver-record': [openReceiver, ['input','key'], ['now'], (a, db) => recordReceiverDelivery(db, a.input, a.key, a.now)],
+  'receiver-list': [openReceiver, [], [], (_, db) => listReceiverRecords(db)],
+  'takeover-grant': [openDesk, ['input','key'], ['now'], (a, db) => grantTakeover(db, a.input, a.key, a.now)],
+  'takeover-pack': [null, ['input','key'], [], a => packSupplement(a.input, a.key)],
+  'takeover-submit': [openDesk, ['input'], ['key','now'], (a, db) => submitSupplement(db, a.input, a.key ?? null, a.now)],
+  'takeover-close': [openDesk, ['id'], ['now'], (a, db) => closeTakeover(db, a.id, a.now)],
+  'takeover-status': [openDesk, ['id'], ['now'], (a, db) => takeoverStatus(db, a.id, a.now)],
+  'takeover-list': [openDesk, [], ['route','limit','now'], (a, db) => listTakeoverGrants(db, { route: a.route ?? null, limit: a.limit ?? 50 })],
+  'signatures': [openDesk, ['id'], ['now'], (a, db) => explainSignatures(db, a.id, a.now)]
+};
+
+// 业务动词别名：同一套办理逻辑，兼容按中文语义/参考命名调用。
+const aliases = {
+  'takeover-assign': 'takeover-grant',
+  'assign-takeover': 'takeover-grant',
+  'grant-takeover': 'takeover-grant',
+  'assign-old': 'takeover-grant',
+  'old-assign': 'takeover-grant',
+  'takeover-delegate': 'takeover-grant',
+  'takeover-evidence': 'takeover-submit',
+  'takeover-supplement': 'takeover-submit',
+  'takeover-collect': 'takeover-submit',
+  'submit-takeover': 'takeover-submit',
+  'supplement-pack': 'takeover-pack',
+  'pack-takeover': 'takeover-pack',
+  'close-takeover': 'takeover-close',
+  'close-old': 'takeover-close',
+  'case-close': 'takeover-close',
+  'close-case': 'takeover-close',
+  'signature-explain': 'signatures',
+  'explain-signatures': 'signatures',
+  'signature-list': 'signatures',
+  'receiver-receipt': 'receiver-record',
+  'receiver-records': 'receiver-list',
+  'receiver-export': 'receiver-list',
+  'takeovers': 'takeover-list'
 };
 
 function settings(spec) {
@@ -79,11 +121,12 @@ function help() {
 }
 
 function run(argv) {
-  const [name, ...flags] = argv;
-  if (name === undefined || name === '--help') {
+  const [requested, ...flags] = argv;
+  if (requested === undefined || requested === '--help') {
     help();
     return;
   }
+  const name = aliases[requested] ?? requested;
   check(Object.hasOwn(commands, name), 'usage', '无此命令');
   const spec = commands[name];
   const { required, optional } = settings(spec);
